@@ -39,6 +39,7 @@ ahv_number = "756.0000.0000.00"
 iban = "CH00 0000 0000 0000 0000 0"
 # bank = "Bank, Ort"   # optional, printed below the IBAN
 # birth_date = "31.12.1980"   # for the year-end Lohndeklaration
+# canton = "ZH"        # canton of residence, for the year-end Lohndeklaration
 
 [wage]
 hourly_rate = 30.00
@@ -132,6 +133,7 @@ class Config:
     qr_output_dir: Path | None = None
     open_payslip: bool = True
     birth_date: str = ""
+    canton: str = "ZH"
     declaration: Declaration = field(default_factory=Declaration)
     rate_overrides: dict = field(default_factory=dict)  # [rates]: all years
     year_rate_overrides: dict[int, dict] = field(default_factory=dict)  # [rates.YYYY]
@@ -183,6 +185,7 @@ def load_config(path: Path | None = None) -> Config:
             else None,
             open_payslip=bool(raw.get("open_payslip", True)),
             birth_date=_birth_date(employee.get("birth_date", "")),
+            canton=employee.get("canton", "ZH"),
             declaration=_declaration(raw.get("declaration", {})),
             **_rate_overrides(raw.get("rates", {})),
         )

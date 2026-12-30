@@ -199,7 +199,9 @@ def record_from_form(fields: dict[str, str], pdf: Path) -> tuple[str, dict]:
         "alv": "ALV", "tax": "Quellensteuer", "total_deductions": "Total_Abzuege",
         "net": "Nettolohn", "payout": "Total_Auszahlung",
     }  # fmt: skip
-    record = {key: str(Decimal(fields.get(name, "0"))) for key, name in num.items()}
+    record: dict[str, str | None] = {
+        key: str(Decimal(fields.get(name, "0"))) for key, name in num.items()
+    }
     record["filled_on"] = _parse_swiss_date(fields.get("1Datum", ""))
     record["paid_on"] = _parse_swiss_date(fields.get("Ueberweisung_am", ""))
     record["source"] = str(pdf)
@@ -253,7 +255,7 @@ def year_report(records: dict[str, dict], year: int, cfg: Config, rates: Rates) 
         split_row(f"  Verwaltungskosten {rates.admin}% der AHV/IV/EO", bill.admin),
         split_row(f"  Steuerabzug {rates.tax}%", bill.tax, employee["tax"]),
         "-" * 95,
-        split_row("  Total", bill.total, sum(employee.values())),
+        split_row("  Total", bill.total, sum(employee.values(), Decimal(0))),
         "",
         "  Arbeitnehmer/in: monatlich vom Lohn abgezogen und an die SVA weitergeleitet.",
         "  Arbeitgeber/in: eigene Beiträge zusätzlich zum Lohn.",
@@ -412,9 +414,7 @@ def cmd_declaration(args: argparse.Namespace) -> None:
     print(f"Lohndeklaration {year} – {cfg.employee.name}")
     print(f"  Beschäftigt von/bis          {v['Von.0.0']}–{v['Bis.0.0']}")
     print(f"  Bruttolohn                   {chf(Decimal(v['Pflichtig.0.0'])):>10}")
-    print(f"  Total AHV/IV/EO, FAK, ALV    {chf(Decimal(v['TotalPflichtig.0'])):>10}")
-    if "keine BVG-Anschlusspflicht" in v:
-        print("  BVG: keine Anschlusspflicht (Lohn unter der Eintrittsschwelle)")
+    print(f"  Total AHV, FAK, ALV, Steuer  {chf(Decimal(v['TotalPflichtig.0'])):>10}")
     print(f"PDF: {output}")
     if form.missing:
         print("Left blank – fill in by hand or add to the config:")
@@ -496,7 +496,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--template",
         type=Path,
         required=True,
-        help="the blank 'Lohndeklaration für Hausangestellte' PDF for that year from svazurich.ch",
+        help="the blank 'Lohndeklaration mit Steuerabzug' PDF for that year from svazurich.ch",
     )
     p.add_argument("--date", type=date.fromisoformat, help="date for 'Ort und Datum'")
     p.add_argument(

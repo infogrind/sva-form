@@ -1,11 +1,13 @@
-"""Year-end Lohndeklaration (SVA Zürich form "Lohndeklaration für Hausangestellte").
+"""Year-end Lohndeklaration (SVA Zürich form "Lohndeklaration mit Steuerabzug").
+
+This is the form for the simplified procedure (vereinfachtes Abrechnungsverfahren),
+not the standard "Lohndeklaration für Hausangestellte und Hauswartung".
 
 SVA Zürich publishes a new form every year, so the user provides it as a
 template; `validate_template` checks that it is the expected form for the
 expected year before it is filled.
 """
 
-import calendar
 import re
 from dataclasses import dataclass
 from datetime import date
@@ -18,6 +20,9 @@ from pypdf.errors import PdfReadError
 from .calc import Rates, round_5rp
 from .config import Config, ConfigError
 
+# The form's editable ALV total really has this name ("TotalALV.0" is a helper field).
+TOTAL_ALV = "TotalALV.0Manuelle Eingabe"
+
 # Fields the tool fills; a template without them is not the expected form.
 REQUIRED_FIELDS = [
     "abrechnungsnummer",
@@ -27,18 +32,23 @@ REQUIRED_FIELDS = [
     "Geburtsdatum.0.0",
     "Name.0.0",
     "Vorname.0.0",
+    "StrasseHausnummer.0.0",
+    "PLZOrt.0.0",
+    "Kanton.0.0",
     "Von.0.0",
     "Bis.0.0",
     "Pflichtig.0.0",
+    "Steuer.0.0",
     "TotalPflichtig.0",
     "TotalFAK.0",
-    "TotalALV.0",
+    TOTAL_ALV,
+    "TotalSteuer.0",
     "ort_datum",
 ]
 # Checkboxes and the "on" state the template must offer for them.
-CHECKBOXES = {"Lohnauszahlung1": "/ja", "keine BVG-Anschlusspflicht": "/ja"}
+CHECKBOXES = {"Lohnauszahlung1": "/ja"}
 
-YEAR_PATTERN = re.compile(r"Lohndeklaration\b[^\n\d]{0,60}?(20\d{2})")
+YEAR_PATTERN = re.compile(r"Lohndeklaration mit Steuerabzug\s+(20\d{2})")
 
 
 class TemplateError(ConfigError):
@@ -56,9 +66,9 @@ def template_year(reader: PdfReader) -> int | None:
 
 
 def validate_template(path: Path, year: int) -> None:
-    """Make sure `path` is the SVA Lohndeklaration for Hausangestellte for `year`."""
+    """Make sure `path` is the SVA "Lohndeklaration mit Steuerabzug" for `year`."""
     hint = (
-        f"Download the 'Lohndeklaration für Hausangestellte und Hauswartung {year}' "
+        f"Download the 'Lohndeklaration mit Steuerabzug {year}' "
         "from svazurich.ch and pass it with --template."
     )
     try:
@@ -103,6 +113,11 @@ def declaration_values(
     exact_wage = sum((Decimal(records[k]["base"]) for k in months), Decimal(0))
     wage = exact_wage.quantize(Decimal(1), rounding=ROUND_HALF_UP)  # whole francs
     total = round_5rp(wage)  # like the form: sum of the rows, rounded to 5 Rappen
+    if wage > rates.bvg_threshold:
+        raise ConfigError(
+            f"The wage for {year} (CHF {wage}) is above the limit of the simplified procedure "
+            f"(CHF {rates.bvg_threshold}); ask SVA Zürich how to declare it."
+        )
     employer, employee, settings = cfg.employer, cfg.employee, cfg.declaration
     refund_iban = settings.refund_iban.replace(" ", "")
     values = {
@@ -117,37 +132,34 @@ def declaration_values(
         "Zahlungsverbindung_Rückzahlung": employer.name if refund_iban else "",
         # the form prints "CH" in front of the field
         "IBAN_Nr": refund_iban.removeprefix("CH"),
-        "name der unfallversicherung": settings.accident_insurance,
+        "name unfallversicherung": settings.accident_insurance,
         "AHVnr.0.0": cfg.ahv_number,
         "Geburtsdatum.0.0": cfg.birth_date,
         "Name.0.0": employee.last_name,
         "Vorname.0.0": employee.first_name,
-        "Von.0.0": f"01.{first:02d}.",
-        "Bis.0.0": f"{calendar.monthrange(year, last)[1]:02d}.{last:02d}.",
+        "StrasseHausnummer.0.0": ", ".join(employee.address[:-1]),
+        "PLZOrt.0.0": employee.address[-1] if employee.address else "",
+        "Kanton.0.0": cfg.canton,
+        "Von.0.0": f"{first:02d}",  # whole months, as the form's instructions ask
+        "Bis.0.0": f"{last:02d}",
         "Pflichtig.0.0": _amount(wage),
+        "Steuer.0.0": _amount(wage),  # same as the gross wage below the reference age
         "TotalPflichtig.0": _amount(total),
         "TotalFAK.0": _amount(total),
-        "TotalALV.0": _amount(total),  # below the ALV ceiling, no retirees
-        # expected wage sum next year: assume the same
-        "feld1": _amount(total),
-        "feld2": _amount(total),
-        "feld3": _amount(total),
+        TOTAL_ALV: _amount(total),  # no retirees
+        "TotalSteuer.0": _amount(total),
         "ort_datum": f"{cfg.place}, {today:%d.%m.%Y}",
     }
-    if wage < rates.bvg_threshold:
-        values["keine BVG-Anschlusspflicht"] = "/ja"
-        values["vorsorgeeinrichtung"] = "Lohn unter der BVG-Eintrittsschwelle"
     missing = [
         label
         for label, value in [
             ("Abrechnungs-Nr. ([declaration] account_number)", settings.account_number),
+            ("Adresse ([employee] address)", employee.address),
             ("Geburtsdatum ([employee] birth_date)", cfg.birth_date),
             ("Unfallversicherung ([declaration] accident_insurance)", settings.accident_insurance),
         ]
         if not value
     ]
-    if wage >= rates.bvg_threshold:
-        missing.append("Berufliche Vorsorge (BVG): wage above the BVG threshold")
     return DeclarationForm(values, missing)
 
 

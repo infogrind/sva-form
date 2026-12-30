@@ -11,7 +11,7 @@ from pathlib import Path
 
 import qrcode
 from pypdf import PdfWriter
-from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+from pypdf.generic import ContentStream, DecodedStreamObject, DictionaryObject, NameObject
 from qrbill import QRBill
 from qrbill.bill import format_amount, wrap_infos
 from stdnum import iban
@@ -117,6 +117,7 @@ class _Canvas:
 
 
 def _draw_bill(bill: QRBill) -> _Canvas:
+    assert bill.debtor is not None  # always set by build_qr_bill
     c = _Canvas()
     c.dashed_line(0, 0, A4_WIDTH, 0)
     c.dashed_line(RECEIPT_WIDTH, 0, RECEIPT_WIDTH, BILL_HEIGHT)
@@ -180,7 +181,7 @@ def write_qr_bill(cfg: Config, amount: Decimal, message: str, output: Path) -> N
     page[NameObject("/Resources")] = DictionaryObject({NameObject("/Font"): fonts})
     content = DecodedStreamObject()
     content.set_data(b"\n".join(_draw_bill(bill).ops))
-    page.replace_contents(content)
+    page.replace_contents(ContentStream(content, writer))
     output.parent.mkdir(parents=True, exist_ok=True)
     with open(output, "wb") as f:
         writer.write(f)

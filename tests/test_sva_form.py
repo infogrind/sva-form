@@ -194,6 +194,7 @@ def test_rates_for_unverified_year(env):
     cfg = load_config()
     rates, warning = cfg.rates_for(2027)
     assert rates == Rates()  # falls back to 2026
+    assert warning is not None
     assert "rates for 2027 have not been verified; using those of 2026" in warning
     assert "[rates.2027]" in warning
     assert cfg.rates_for(2024)[1] is not None  # older than any known year
@@ -356,6 +357,7 @@ def test_year_report(env, capsys):
     bill = EmployerBill(D("714.978"))
     employee = D("714.978") * D("0.114")  # 5.3% + 1.1% + 5% withheld
     total_row = re.search(r"  Total +(\S+) +(\S+) +(\S+)\n", out)
+    assert total_row is not None
     assert total_row.groups() == tuple(
         f"{money(x):.2f}" for x in (bill.total, employee, bill.total - employee)
     )
@@ -583,7 +585,8 @@ def test_hours_suggestion_scales_by_workdays(env):
         "4 Montage à 3.25 h wie im August 2026",
     )
     assert cli.hours_suggestion(records, 2026, 7, 0) is None  # nothing earlier
-    assert cli.hours_suggestion({"2026-09": {"hours": "13"}}, 2026, 10, 0)[0] == D("13")
+    suggestion = cli.hours_suggestion({"2026-09": {"hours": "13"}}, 2026, 10, 0)
+    assert suggestion is not None and suggestion[0] == D("13")
 
 
 @pytest.mark.parametrize(("answer", "hours"), [("", "13.00"), ("14,5", "14.5")])
@@ -649,7 +652,9 @@ def test_open_payslip(env, monkeypatch, platform, tty, extra, config, opened):
 
 # --- year-end Lohndeklaration ---------------------------------------------------
 
-DECLARATION_2025 = Path(__file__).parent / "data" / "lohndeklaration-2025.pdf"
+DATA = Path(__file__).parent / "data"
+DECLARATION_2025 = DATA / "lohndeklaration-steuerabzug-2025.pdf"
+STANDARD_2025 = DATA / "lohndeklaration-standard-2025.pdf"
 
 
 def _add_config(env, text: str) -> None:
@@ -687,7 +692,12 @@ def test_validate_template_rejects_other_year():
 
 def test_validate_template_rejects_other_form():
     with pytest.raises(TemplateError, match="not the expected form .missing fields: abrech"):
-        validate_template(TEMPLATE, 2025)
+        validate_template(Path(str(TEMPLATE)), 2025)
+
+
+def test_validate_template_rejects_standard_procedure_form():
+    with pytest.raises(TemplateError, match="not the expected form .*Steuerabzug 2025"):
+        validate_template(STANDARD_2025, 2025)
 
 
 def test_validate_template_rejects_non_pdf(tmp_path):
@@ -706,11 +716,11 @@ def test_template_year(tmp_path):
     writer.write(path)
     assert declaration.template_year(PdfReader(path)) == 2025  # from the page text
 
-    class NoYear:
-        metadata = {"/Title": "Formular"}
-        pages = [type("Page", (), {"extract_text": lambda self: "Lohnabrechnung"})()]
-
-    assert declaration.template_year(NoYear()) is None
+    writer = PdfWriter()
+    writer.add_blank_page(100, 100)
+    writer.add_metadata({"/Title": "Formular"})
+    writer.write(path)
+    assert declaration.template_year(PdfReader(path)) is None
 
 
 def test_validate_template_without_year(monkeypatch):
@@ -736,17 +746,19 @@ def test_declaration_values(env):
     records = _records({"2025-03": "100.204", "2025-02": "200", "2026-01": "999"})
     form = declaration.declaration_values(cfg, records, 2025, Rates(), date(2026, 1, 10))
     v = form.values
-    assert v["Von.0.0"] == "01.02."
-    assert v["Bis.0.0"] == "31.03."
-    assert v["Pflichtig.0.0"] == "300.00"
-    assert v["TotalPflichtig.0"] == v["TotalFAK.0"] == v["TotalALV.0"] == "300.00"
-    assert v["feld1"] == v["feld2"] == v["feld3"] == "300.00"
+    assert v["Von.0.0"] == "02"
+    assert v["Bis.0.0"] == "03"
+    assert v["Pflichtig.0.0"] == v["Steuer.0.0"] == "300.00"
+    assert v["TotalPflichtig.0"] == v["TotalFAK.0"] == "300.00"
+    assert v[declaration.TOTAL_ALV] == v["TotalSteuer.0"] == "300.00"
+    assert v["StrasseHausnummer.0.0"] == "Beispielstrasse 2"
+    assert v["PLZOrt.0.0"] == "8047 Zürich" and v["Kanton.0.0"] == "ZH"
     assert v["Name.0.0"] == "Beispiel" and v["Vorname.0.0"] == "Anna"
     assert v["Geburtsdatum.0.0"] == "15.04.1975"
     assert v["firmenadresse"] == "Muster Erika, Musterweg 1, 8000 Zürich"
     assert v["IBAN_Nr"] == "9300762011623852957"  # "CH" is printed on the form
     assert v["Zahlungsverbindung_Rückzahlung"] == "Erika Muster"
-    assert v["Lohnauszahlung1"] == v["keine BVG-Anschlusspflicht"] == "/ja"
+    assert v["Lohnauszahlung1"] == "/ja"
     assert v["ort_datum"] == "Zürich, 10.01.2026"
     assert form.missing == []
 
@@ -758,23 +770,36 @@ def test_declaration_wage_rounded_to_whole_francs(env, base, declared):
     form = declaration.declaration_values(
         load_config(), _records({"2025-12": base}), 2025, Rates(), date(2026, 1, 10)
     )
-    assert form.values["Bis.0.0"] == "31.12."
+    assert form.values["Bis.0.0"] == "12"
     assert form.values["Pflichtig.0.0"] == declared
-    assert form.values["TotalPflichtig.0"] == form.values["feld1"] == declared
+    assert form.values["TotalPflichtig.0"] == form.values["TotalSteuer.0"] == declared
 
 
-def test_declaration_missing_settings_and_bvg(env):
+def test_declaration_missing_settings(env):
     form = declaration.declaration_values(
-        load_config(), _records({"2025-06": "30000"}), 2025, Rates(), date(2026, 1, 10)
+        load_config(), _records({"2025-06": "300"}), 2025, Rates(), date(2026, 1, 10)
     )
-    assert "keine BVG-Anschlusspflicht" not in form.values
     assert form.values["IBAN_Nr"] == form.values["Zahlungsverbindung_Rückzahlung"] == ""
     assert [m.split(" (")[0] for m in form.missing] == [
         "Abrechnungs-Nr.",
         "Geburtsdatum",
         "Unfallversicherung",
-        "Berufliche Vorsorge",
     ]
+
+
+def test_declaration_above_simplified_procedure_limit(env):
+    records = _records({"2025-06": "30000"})
+    with pytest.raises(ConfigError, match="above the limit of the simplified procedure"):
+        declaration.declaration_values(load_config(), records, 2025, Rates(), date(2026, 1, 10))
+
+
+def test_declaration_canton(env):
+    path = env / "config" / "sva-form" / "config.toml"
+    path.write_text(path.read_text().replace("[wage]", 'canton = "AG"\n\n[wage]'))
+    form = declaration.declaration_values(
+        load_config(), _records({"2025-06": "300"}), 2025, Rates(), date(2026, 1, 10)
+    )
+    assert form.values["Kanton.0.0"] == "AG"
 
 
 def test_declaration_without_records(env):
@@ -796,12 +821,12 @@ def test_declaration_command(env, monkeypatch, capsys):
     pdf = env / "out" / "lohndeklaration-2025.pdf"
     fields = read_form(pdf)
     assert fields["AHVnr.0.0"] == "756.1234.5678.97"
-    assert fields["Von.0.0"] == "01.11." and fields["Bis.0.0"] == "31.12."
+    assert fields["Von.0.0"] == "11" and fields["Bis.0.0"] == "12"
     assert fields["Lohnauszahlung1"] == "/ja"
     assert fields["Pflichtig.0.0"] == "845.00"  # 2 x 13 h x 30 x 1.0833 = 844.97
-    assert fields["TotalPflichtig.0"] == "845.00"
-    assert "Beschäftigt von/bis          01.11.–31.12." in out
-    assert "BVG: keine Anschlusspflicht" in out
+    assert fields["TotalPflichtig.0"] == fields["TotalSteuer.0"] == "845.00"
+    assert fields[declaration.TOTAL_ALV] == "845.00"
+    assert "Beschäftigt von/bis          11–12" in out
     assert "Left blank" in out and "Abrechnungs-Nr." in out
     assert calls == [["open", str(pdf)]]
 

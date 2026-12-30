@@ -22,7 +22,8 @@ def _field_name(annot: DictionaryObject) -> str | None:
     while node is not None:
         if "/T" in node:
             parts.append(str(node["/T"]))
-        node = node["/Parent"].get_object() if "/Parent" in node else None
+        parent = node["/Parent"].get_object() if "/Parent" in node else None
+        node = parent if isinstance(parent, DictionaryObject) else None
     return ".".join(reversed(parts)) or None
 
 

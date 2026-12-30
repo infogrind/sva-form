@@ -64,17 +64,18 @@ cost is the bill minus the withheld deductions.
 
 ## Year-end Lohndeklaration
 
-SVA Zürich publishes the form "Lohndeklaration für Hausangestellte und
-Hauswartung" anew every year, with the year printed in it. Download the blank
-form for the year and pass it with `--template`; `declaration` checks that it
+SVA Zürich publishes the form "Lohndeklaration mit Steuerabzug" (simplified
+procedure, not the standard form "für Hausangestellte und Hauswartung") anew
+every year, with the year printed in it. Download the blank form ("Vereinfacht
+mit Steuerabzug") for the year from the
+[SVA website](https://svazurich.ch/online-services/formulare/formulare-und-merkblaetter/lohndeklaration.html) and pass it with `--template`; `declaration` checks that it
 is this form and for the right year, then fills in the employee row
 (employment period from the first to the last recorded month, Bruttolohn =
-Beitragspflichtiger Lohn rounded to whole francs), the totals, the same totals as estimate for the
-next year, "Lohnauszahlung" and, below the BVG threshold, "keine
-BVG-Anschlusspflicht". The result is written to
+Beitragspflichtiger Lohn rounded to whole francs, also as taxable wage), the
+totals and "Lohnauszahlung". The result is written to
 `output_dir/lohndeklaration-YYYY.pdf`.
 
-Some values come from optional settings (`birth_date` under `[employee]`, and
+Some values come from optional settings (`birth_date` and `canton`, default `ZH`, under `[employee]`, and
 a `[declaration]` section, see `sva-form init`). Anything missing is left
 blank and listed, to fill in by hand. The form still needs to be signed.
 
